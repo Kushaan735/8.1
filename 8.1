@@ -1,0 +1,294 @@
+import React, { useState, useEffect } from 'react';
+import { Mail, Lock, LogIn, LogOut, Loader, User } from 'lucide-react';
+import { 
+  initializeApp 
+} from 'firebase/app';
+import { 
+  getAuth, 
+  signInAnonymously, 
+  signInWithCustomToken, 
+  onAuthStateChanged, 
+  signInWithEmailAndPassword, 
+  signOut 
+} from 'firebase/auth';
+import { 
+  getFirestore 
+} from 'firebase/firestore'; 
+
+// IMPORTANT: Global variables provided by the environment
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+// Initialize Firebase instances outside of the component, but handle auth inside useEffect
+let app;
+let auth;
+let db;
+
+if (Object.keys(firebaseConfig).length > 0) {
+  try {
+    app = initializeApp(firebaseConfig);
+    auth = getAuth(app);
+    db = getFirestore(app);
+  } catch (error) {
+    console.error("Firebase initialization failed:", error);
+  }
+}
+
+// Main App component
+const App = () => {
+  // 1. Form Input State
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+
+  // 2. Authentication Status State
+  const [authStatus, setAuthStatus] = useState({
+    user: null, // The firebase User object
+    isInitializing: true, // True while waiting for onAuthStateChanged
+    isLoading: false, // True while signIn/signOut is in progress
+    error: null,
+  });
+
+  // --- Firebase Initialization and Auth Listener ---
+  useEffect(() => {
+    if (!auth) return;
+
+    // 1. Initial Authentication (Canvas requirement)
+    const initialAuth = async () => {
+      try {
+        if (initialAuthToken) {
+          await signInWithCustomToken(auth, initialAuthToken);
+        } else {
+          await signInAnonymously(auth);
+        }
+        console.log("Firebase initial auth successful.");
+      } catch (e) {
+        console.error("Initial authentication failed:", e);
+      }
+    };
+    initialAuth();
+
+    // 2. Auth State Listener
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setAuthStatus(prev => ({
+        ...prev,
+        user: currentUser,
+        isInitializing: false,
+      }));
+      if (currentUser) {
+         console.log(`User signed in: ${currentUser.email || currentUser.uid}`);
+      }
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  // Handler for input changes
+  const handleInputChange = (e, setter) => {
+    setter(e.target.value);
+    // Clear any previous error when the user starts typing
+    if (authStatus.error) {
+      setAuthStatus(prev => ({ ...prev, error: null }));
+    }
+  };
+
+  // Handler for Login (Fullstack Authentication)
+  const handleLogin = async (e) => {
+    e.preventDefault(); 
+
+    if (!email || !password) {
+      setAuthStatus(prev => ({ ...prev, error: 'Please enter both email and password.' }));
+      return;
+    }
+
+    setAuthStatus(prev => ({ ...prev, isLoading: true, error: null }));
+    
+    try {
+      // Firebase function: Attempts to sign in with email and password
+      await signInWithEmailAndPassword(auth, email, password);
+      
+      // Success is handled by onAuthStateChanged listener
+      setEmail('');
+      setPassword('');
+
+    } catch (error) {
+      let errorMessage = 'Login failed. Check your credentials.';
+      // Provide more specific error messages
+      if (error.code === 'auth/user-not-found') {
+        errorMessage = 'No account found with this email.';
+      } else if (error.code === 'auth/wrong-password' || error.code === 'auth/invalid-credential') {
+        errorMessage = 'Incorrect password.';
+      } else if (error.code === 'auth/invalid-email') {
+        errorMessage = 'Invalid email format.';
+      }
+      
+      setAuthStatus(prev => ({ ...prev, error: errorMessage }));
+      console.error("Firebase Login Error:", error.code);
+    } finally {
+      setAuthStatus(prev => ({ ...prev, isLoading: false }));
+    }
+  };
+
+  // Handler for Logout
+  const handleLogout = async () => {
+    setAuthStatus(prev => ({ ...prev, isLoading: true, error: null }));
+    try {
+      await signOut(auth);
+      // Logout success is handled by onAuthStateChanged listener
+    } catch (error) {
+      setAuthStatus(prev => ({ ...prev, error: 'Failed to log out.' }));
+    } finally {
+      setAuthStatus(prev => ({ ...prev, isLoading: false }));
+    }
+  };
+
+  // Utility component for the input field
+  const InputField = ({ icon: Icon, type, value, setter, placeholder }) => (
+    <div className="relative mb-6">
+      <div className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-gray-400">
+        <Icon className="w-5 h-5" />
+      </div>
+      <input
+        type={type}
+        value={value}
+        onChange={(e) => handleInputChange(e, setter)}
+        placeholder={placeholder}
+        className="w-full p-3 pl-10 text-sm text-gray-900 bg-gray-50 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500 transition duration-150 shadow-sm"
+        required
+        disabled={authStatus.isLoading || authStatus.isInitializing}
+      />
+    </div>
+  );
+
+  // Loading spinner during initialization or network calls
+  if (authStatus.isInitializing) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-100 font-sans">
+        <div className="flex items-center text-indigo-600">
+          <Loader className="w-6 h-6 animate-spin mr-3" />
+          <span className="font-medium">Initializing Fullstack Service...</span>
+        </div>
+      </div>
+    );
+  }
+
+  // --- RENDERING AUTHENTICATED STATE ---
+  if (authStatus.user && !authStatus.user.isAnonymous) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-100 p-4 font-sans">
+        <div className="w-full max-w-sm bg-white shadow-xl rounded-xl p-8 border-t-4 border-indigo-600">
+          
+          <div className="flex flex-col items-center mb-8">
+            <User className="w-10 h-10 text-indigo-600 mb-2" />
+            <h1 className="text-2xl font-bold text-gray-900">
+              Welcome Back!
+            </h1>
+            <p className="text-sm text-gray-500 mt-1 text-center">
+              You are now signed in to the fullstack application.
+            </p>
+          </div>
+
+          <div className="bg-indigo-50 p-4 rounded-lg mb-6 border border-indigo-200">
+            <p className="text-sm font-medium text-indigo-800">
+              User ID (UID):
+            </p>
+            <p className="font-mono text-xs break-all text-indigo-700 mt-1 p-2 bg-white rounded">
+              {authStatus.user.uid}
+            </p>
+            {authStatus.user.email && (
+              <>
+                <p className="text-sm font-medium text-indigo-800 mt-3">
+                  Email:
+                </p>
+                <p className="font-mono text-xs break-all text-indigo-700 mt-1 p-2 bg-white rounded">
+                  {authStatus.user.email}
+                </p>
+              </>
+            )}
+          </div>
+          
+          <button
+            onClick={handleLogout}
+            className="w-full flex justify-center items-center py-3 px-4 rounded-lg shadow-md text-sm font-medium text-white bg-red-600 hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500 transition duration-150"
+            disabled={authStatus.isLoading}
+          >
+            {authStatus.isLoading ? (
+              <Loader className="w-5 h-5 animate-spin mr-2" />
+            ) : (
+              <LogOut className="w-5 h-5 mr-2" />
+            )}
+            {authStatus.isLoading ? 'Logging Out...' : 'Log Out'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+
+  // --- RENDERING LOGIN FORM (UNAUTHENTICATED STATE) ---
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-gray-100 p-4 font-sans">
+      <div className="w-full max-w-sm bg-white shadow-2xl rounded-xl p-8 transform transition duration-500 hover:scale-[1.02] border-t-4 border-indigo-600">
+        
+        <div className="flex flex-col items-center mb-8">
+          <LogIn className="w-10 h-10 text-indigo-600 mb-2" />
+          <h1 className="text-3xl font-extrabold text-gray-900">
+            Fullstack Sign In
+          </h1>
+          <p className="text-sm text-gray-500 mt-1">
+            Use your Firebase credentials
+          </p>
+        </div>
+
+        {/* Error Message Area */}
+        {authStatus.error && (
+          <div className="p-3 mb-6 border-l-4 rounded-md font-medium bg-red-100 border-red-400 text-red-700 shadow-sm">
+            {authStatus.error}
+          </div>
+        )}
+
+        <form onSubmit={handleLogin}>
+          
+          {/* Email Input */}
+          <InputField
+            icon={Mail}
+            type="email"
+            value={email}
+            setter={setEmail}
+            placeholder="Firebase Registered Email"
+          />
+
+          {/* Password Input */}
+          <InputField
+            icon={Lock}
+            type="password"
+            value={password}
+            setter={setPassword}
+            placeholder="Password"
+          />
+
+          {/* Submission Button */}
+          <button
+            type="submit"
+            className="w-full flex justify-center items-center py-3 px-4 border border-transparent rounded-lg shadow-lg text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition duration-150 transform hover:-translate-y-0.5"
+            disabled={authStatus.isLoading}
+          >
+            {authStatus.isLoading ? (
+              <Loader className="w-5 h-5 animate-spin mr-2" />
+            ) : (
+              <LogOut className="w-5 h-5 mr-2 rotate-180" />
+            )}
+            {authStatus.isLoading ? 'Authenticating...' : 'Secure Log In'}
+          </button>
+        </form>
+
+        <p className="mt-6 text-center text-xs text-gray-400">
+          Note: This form connects to the Firebase Auth service. You must use credentials for a user registered in your project.
+        </p>
+
+      </div>
+    </div>
+  );
+};
+
+export default App;
